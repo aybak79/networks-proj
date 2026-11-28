@@ -2,6 +2,7 @@ package com.networksproj.server.controller;
 
 import com.networksproj.server.dto.AuthRequest;
 import com.networksproj.server.dto.AuthResponse;
+import com.networksproj.server.dto.RegisterRequest;
 import com.networksproj.server.model.User;
 import com.networksproj.server.repository.UserRepository;
 import com.networksproj.server.service.JwtService;
@@ -31,7 +32,7 @@ public class AuthController {
     }
 
     @PostMapping("/register")
-    public ResponseEntity<?> register(@Valid @RequestBody AuthRequest req) {
+    public ResponseEntity<?> register(@Valid @RequestBody RegisterRequest req) {
         if (users.existsByUsername(req.username())) {
             return ResponseEntity.status(HttpStatus.CONFLICT).body("Username already taken");
         }

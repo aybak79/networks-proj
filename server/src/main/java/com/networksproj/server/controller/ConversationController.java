@@ -1,12 +1,11 @@
 package com.networksproj.server.controller;
 
 import com.networksproj.server.dto.ConversationSummary;
-import com.networksproj.server.handler.RawChatWebSocketHandler;
 import com.networksproj.server.model.Message;
 import com.networksproj.server.model.MessageType;
 import com.networksproj.server.security.CurrentUser;
 import com.networksproj.server.service.ChatService;
-import org.springframework.messaging.simp.SimpMessagingTemplate;
+import com.networksproj.server.service.MessageDispatcher;
 import org.springframework.web.bind.annotation.*;
 
 import java.security.Principal;
@@ -18,14 +17,11 @@ import java.util.UUID;
 public class ConversationController {
 
     private final ChatService chat;
-    private final RawChatWebSocketHandler rawHandler;
-    private final SimpMessagingTemplate messaging;
+    private final MessageDispatcher dispatcher;
 
-    public ConversationController(ChatService chat, RawChatWebSocketHandler rawHandler,
-                                  SimpMessagingTemplate messaging) {
+    public ConversationController(ChatService chat, MessageDispatcher dispatcher) {
         this.chat = chat;
-        this.rawHandler = rawHandler;
-        this.messaging = messaging;
+        this.dispatcher = dispatcher;
     }
 
     @GetMapping("/conversations")
@@ -43,8 +39,8 @@ public class ConversationController {
         if (changed > 0) {
             Message receipt = new Message(UUID.randomUUID().toString(), MessageType.READ,
                     me, friend, me, System.currentTimeMillis());
-            rawHandler.notifyUser(friend, receipt);
-            messaging.convertAndSendToUser(friend, "/queue/messages", receipt);
+            // the dispatcher reaches the friend over RAW and STOMP
+            dispatcher.toUser(friend, receipt);
         }
     }
 }

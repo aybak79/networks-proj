@@ -13,7 +13,7 @@ import java.util.Map;
 import java.util.ArrayList;
 import java.util.HashMap;
 
-@Service 
+@Service
 public class ChatService {
     private final MessageRepository repo;
     private final UserRepository users;
@@ -35,7 +35,7 @@ public class ChatService {
     }
 
     public List<Message> missedMessages(String user, long timestamp){
-        return repo.findByToAndTimestampGreaterThanOrderByTimestampAsc(user, timestamp);
+        return repo.findByToAndTimestampGreaterThanEqualOrderByTimestampAsc(user, timestamp);
     }
 
     public List<Message> history(String user, String peer, long since) {

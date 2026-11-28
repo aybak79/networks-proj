@@ -1,10 +1,13 @@
 package com.networksproj.server.handler;
 
+import com.networksproj.server.dto.ErrorMessage;
 import com.networksproj.server.model.Message;
 import com.networksproj.server.model.MessageType;
-import com.networksproj.server.service.SessionService;
 import com.networksproj.server.service.ChatService;
+import com.networksproj.server.service.MessageDispatcher;
 import com.networksproj.server.service.MetricsService;
+import com.networksproj.server.service.PresenceService;
+import com.networksproj.server.service.SessionService;
 
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.*;
@@ -21,13 +24,18 @@ public class RawChatWebSocketHandler extends TextWebSocketHandler {
     private final SessionService sessions;
     private final ChatService chat;
     private final ObjectMapper mapper;
+    private final MessageDispatcher dispatcher;
+    private final PresenceService presence;
 
     public RawChatWebSocketHandler(MetricsService metrics, SessionService sessions,
-                                   ChatService chat, ObjectMapper mapper) {
+                                   ChatService chat, ObjectMapper mapper,
+                                   MessageDispatcher dispatcher, PresenceService presence) {
         this.metrics = metrics;
         this.sessions = sessions;
         this.chat = chat;
         this.mapper = mapper;
+        this.dispatcher = dispatcher;
+        this.presence = presence;
     }
 
     @Override
@@ -50,7 +58,7 @@ public class RawChatWebSocketHandler extends TextWebSocketHandler {
         // The identity comes from the verified token, never from the message.
         String user = authenticatedUser(session);
         if (user == null) {
-            sendError(session, null, "Not authenticated");
+            sendError(session, null, "Not authenticated", null);
             session.close(CloseStatus.POLICY_VIOLATION);
             return;
         }
@@ -61,18 +69,18 @@ public class RawChatWebSocketHandler extends TextWebSocketHandler {
         try {
             msg = mapper.readValue(payload, Message.class);
         } catch (Exception e) {
-            sendError(session, null, "Invalid JSON");
+            sendError(session, null, "Invalid JSON", null);
             return;
         }
 
         if (msg == null || msg.getType() == null || msg.getFrom() == null) {
-            sendError(session, null, "Type and sender are required");
+            sendError(session, null, "Type and sender are required", msg == null ? null : msg.getId());
             return;
         }
 
         // The sender field must match the logged-in user (no impersonation).
         if (!user.equals(msg.getFrom())) {
-            sendError(session, user, "Sender does not match the logged-in user");
+            sendError(session, user, "Sender does not match the logged-in user", msg.getId());
             return;
         }
 
@@ -81,7 +89,7 @@ public class RawChatWebSocketHandler extends TextWebSocketHandler {
             case JOIN -> handleJoin(session, msg);
             case CHAT -> handleChat(session, msg);
             case DELIVERED -> handleDelivered(session, msg);
-            default -> sendError(session, msg.getFrom(), "Invalid message type");
+            default -> sendError(session, msg.getFrom(), "Invalid message type", msg.getId());
         }
     }
 
@@ -90,7 +98,7 @@ public class RawChatWebSocketHandler extends TextWebSocketHandler {
             throws Exception {
 
         if (msg.getFrom().isBlank()) {
-            sendError(session, null, "Username cannot be empty");
+            sendError(session, null, "Username cannot be empty", msg.getId());
             return;
         }
 
@@ -101,7 +109,7 @@ public class RawChatWebSocketHandler extends TextWebSocketHandler {
             try {
                 since = Long.parseLong(msg.getBody());
             } catch (NumberFormatException e) {
-                sendError(session, msg.getFrom(), "Invalid timestamp");
+                sendError(session, msg.getFrom(), "Invalid timestamp", msg.getId());
                 return;
             }
         }
@@ -117,32 +125,34 @@ public class RawChatWebSocketHandler extends TextWebSocketHandler {
                     missed.getFrom(), missed.getTo(), missed.getBody(), missed.getTimestamp());
             send(session, syncMessage);
         }
+
+        // Let everyone else know this user is online now.
+        presence.announce(msg.getFrom(), true);
     }
 
     // Saves and delivers a chat message.
-        // Saves and delivers a chat message.
     private void handleChat(WebSocketSession session, Message msg)
             throws Exception {
 
         if (sessions.getSession(msg.getFrom()) != session) {
-            sendError(session, msg.getFrom(), "Please JOIN first");
+            sendError(session, msg.getFrom(), "Please JOIN first", msg.getId());
             return;
         }
 
         if (msg.getId() == null || msg.getTo() == null || msg.getBody() == null) {
             sendError(session, msg.getFrom(),
-                    "CHAT requires an ID, recipient and body");
+                    "CHAT requires an ID, recipient and body", msg.getId());
             return;
         }
 
         if (msg.getBody().length() > 2000) {
-            sendError(session, msg.getFrom(), "Message too long (max 2000 characters)");
+            sendError(session, msg.getFrom(), "Message too long (max 2000 characters)", msg.getId());
             return;
         }
 
         // The recipient must be a registered user.
         if (!chat.userExists(msg.getTo())) {
-            sendError(session, msg.getFrom(), "User not found: " + msg.getTo());
+            sendError(session, msg.getFrom(), "User not found: " + msg.getTo(), msg.getId());
             return;
         }
 
@@ -158,12 +168,8 @@ public class RawChatWebSocketHandler extends TextWebSocketHandler {
         // Count only new, accepted chat messages.
         metrics.messageProcessed();
 
-        // Deliver to the recipient if they are online.
-        WebSocketSession recipient = sessions.getSession(saved.getTo());
-
-        if (recipient != null && recipient.isOpen()) {
-            send(recipient, saved);
-        }
+        // Deliver to the recipient over whichever protocol they are using (RAW and/or STOMP).
+        dispatcher.toUser(saved.getTo(), saved);
 
         // Confirm that the server accepted the message.
         sendAck(session, msg);
@@ -172,61 +178,37 @@ public class RawChatWebSocketHandler extends TextWebSocketHandler {
     // Receiver confirms a CHAT reached their device; tell the original sender.
     private void handleDelivered(WebSocketSession session, Message msg) throws Exception {
         if (msg.getBody() == null) {
-            sendError(session, msg.getFrom(), "DELIVERED requires the message id in body");
+            sendError(session, msg.getFrom(), "DELIVERED requires the message id in body", msg.getId());
             return;
         }
 
         Message original = chat.markDelivered(msg.getBody(), msg.getFrom());
         if (original == null) {
-            sendError(session, msg.getFrom(), "Unknown message");
+            sendError(session, msg.getFrom(), "Unknown message", msg.getId());
             return;
         }
 
-        WebSocketSession sender = sessions.getSession(original.getFrom());
-        if (sender != null && sender.isOpen()) {
-            send(sender, new Message(UUID.randomUUID().toString(), MessageType.DELIVERED,
-                    msg.getFrom(), original.getFrom(), original.getId(), System.currentTimeMillis()));
-        }
+        // The original sender may be on RAW or STOMP, so use the dispatcher.
+        dispatcher.toUser(original.getFrom(), new Message(UUID.randomUUID().toString(), MessageType.DELIVERED,
+                msg.getFrom(), original.getFrom(), original.getId(), System.currentTimeMillis()));
     }
 
     // Confirms that the server stored the message with this ID.
+    // The ACK goes straight back on the connection that sent the message.
     private void sendAck(WebSocketSession session, Message original) {
         send(session, new Message(UUID.randomUUID().toString(), MessageType.ACK,
                 "server", original.getFrom(), original.getId(), System.currentTimeMillis()));
     }
 
-        // Lets other classes push a message to a user over the raw socket, if they are online.
-    public void notifyUser(String username, Message msg) {
-        WebSocketSession s = sessions.getSession(username);
-        if (s != null && s.isOpen()) {
-            send(s, msg);
-        }
+    // Sends an ERROR. ref is the id of the message that caused it (null if unknown).
+    private void sendError(WebSocketSession session, String username, String reason, String ref) {
+        send(session, ErrorMessage.of(username, reason, ref));
     }
 
-    // Creates an ERROR message.
-    private void sendError(
-            WebSocketSession session, String username, String reason)
-            throws Exception {
-
-        send(session, new Message(UUID.randomUUID().toString(), MessageType.ERROR,
-                "server", username, reason, System.currentTimeMillis()));
-    }
-
-    // Converts a Message object into JSON and sends it.
-    // Catches errors so one closed connection doesn't affect the server.
-    private void send(WebSocketSession session, Message msg) {
-        try {
-            String json = mapper.writeValueAsString(msg);
-
-            synchronized (session) {
-                if (session.isOpen()) {
-                    session.sendMessage(new TextMessage(json));
-                }
-            }
-
-        } catch (Exception e) {
-            System.out.println("Could not send message: " + e.getMessage());
-        }
+    // Converts an object into JSON and sends it to this one socket.
+    // The dispatcher catches errors so one closed connection doesn't affect the server.
+    private void send(WebSocketSession session, Object msg) {
+        dispatcher.sendRaw(session, msg);
     }
 
     // Reads the username that JwtHandshakeInterceptor stored after checking the token.
@@ -250,7 +232,12 @@ public class RawChatWebSocketHandler extends TextWebSocketHandler {
     public void afterConnectionClosed(
             WebSocketSession session, CloseStatus status) {
 
-        sessions.remove(session);
+        String user = sessions.remove(session);
         metrics.connectionClosed();
+
+        // Only announce "offline" if they are not still connected another way (e.g. STOMP).
+        if (user != null && !presence.isOnline(user)) {
+            presence.announce(user, false);
+        }
     }
 }

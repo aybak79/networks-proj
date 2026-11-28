@@ -7,5 +7,6 @@ public enum MessageType {
     SYNC, //server resends any missing messages sent since client was offline
     ERROR, //server tells the client that there's a problem, body=reason
     DELIVERED, //receiver confirms it got a CHAT, body = CHAT id
-    READ //receiver opened the chat, body = receiver's username
+    READ, //receiver opened the chat, body = receiver's username
+    PRESENCE //server tells a client that user "from" went online/offline, body = "ONLINE" or "OFFLINE"
 }

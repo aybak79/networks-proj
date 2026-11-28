@@ -20,15 +20,15 @@ export default function NewChatPage() {
 
   useEffect(() => {
     let cancelled = false
-    searchUsers()
-      .then((list) => {
-        if (cancelled) return
-        setUsers(list)
-        setStatus('ready')
-      })
-      .catch(() => {
-        if (!cancelled) setStatus('error')
-      })
+    searchUsers('', { limit: 100 }) // 100 is the most the server returns per page
+        .then((list) => {
+          if (cancelled) return
+          setUsers(list)
+          setStatus('ready')
+        })
+        .catch(() => {
+          if (!cancelled) setStatus('error')
+        })
     return () => { cancelled = true }
   }, [attempt])
 
@@ -47,28 +47,28 @@ export default function NewChatPage() {
     body = <StateView type="loading" title="Loading..." />
   } else if (status === 'error') {
     body = (
-      <StateView
-        type="error" title="Couldn't load users" subtitle="Check your connection and try again"
-        actionLabel="Retry" onAction={reload}
-      />
+        <StateView
+            type="error" title="Couldn't load users" subtitle="Check your connection and try again"
+            actionLabel="Retry" onAction={reload}
+        />
     )
   } else if (users.length === 0) {
     body = <StateView type="empty" icon={Users} title="No other users yet" subtitle="Ask a friend to register" />
   } else {
     body = (
-      <div className="newchat__body">
-        <p className="newchat__label">Select a user</p>
-        <Dropdown options={users} value={selected} onChange={setSelected} placeholder="Select a user" />
-        <Button disabled={!selected} onClick={startChat}>Start chat</Button>
-      </div>
+        <div className="newchat__body">
+          <p className="newchat__label">Select a user</p>
+          <Dropdown options={users} value={selected} onChange={setSelected} placeholder="Select a user" />
+          <Button disabled={!selected} onClick={startChat}>Start chat</Button>
+        </div>
     )
   }
 
   return (
-    <div className="newchat">
-      <PageHeader title="New chat" />
-      <ConnectionBanner state={connection} onRetry={retry} />
-      {body}
-    </div>
+      <div className="newchat">
+        <PageHeader title="New chat" />
+        <ConnectionBanner state={connection} onRetry={retry} />
+        {body}
+      </div>
   )
 }

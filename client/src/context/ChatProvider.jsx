@@ -70,9 +70,9 @@ function ChatSession({ children }) {
   // Moves a message forward (sending -> sent -> delivered), never backwards.
   const advance = useCallback((peer, id, status, timestamp) => {
     patchMessage(peer, id, (m) =>
-      STATUS_RANK[status] > (STATUS_RANK[m.status] ?? -1)
-        ? { status, ...(timestamp && m.timestamp == null ? { timestamp } : {}) }
-        : {}
+        STATUS_RANK[status] > (STATUS_RANK[m.status] ?? -1)
+            ? { status, ...(timestamp && m.timestamp == null ? { timestamp } : {}) }
+            : {}
     )
   }, [patchMessage])
 
@@ -84,7 +84,7 @@ function ChatSession({ children }) {
       return {
         ...prev,
         [peer]: list.map((m) =>
-          m.from === 'me' && (m.status === 'sent' || m.status === 'delivered') ? { ...m, status: 'seen' } : m
+            m.from === 'me' && (m.status === 'sent' || m.status === 'delivered') ? { ...m, status: 'seen' } : m
         ),
       }
     })
@@ -145,7 +145,7 @@ function ChatSession({ children }) {
     const message = { id, from: 'me', text, timestamp: null, time: formatClock(Date.now()), status: 'sending' }
     setMessagesByPeer((prev) => ({ ...prev, [peer]: [...(prev[peer] ?? []), message] }))
     setConversations((prev) =>
-      upsertConversation(prev, { friend: peer, lastMessage: text, timestamp: Date.now(), resetUnread: true })
+        upsertConversation(prev, { friend: peer, lastMessage: text, timestamp: Date.now(), resetUnread: true })
     )
     transmit(id, peer, text)
   }, [transmit])
@@ -164,9 +164,9 @@ function ChatSession({ children }) {
     if (msg.type === 'CHAT') {
       const isOpen = activePeerRef.current === peer
       setConversations((prev) =>
-        upsertConversation(prev, {
-          friend: peer, lastMessage: msg.body, timestamp: msg.timestamp, unreadDelta: isOpen ? 0 : 1,
-        })
+          upsertConversation(prev, {
+            friend: peer, lastMessage: msg.body, timestamp: msg.timestamp, unreadDelta: isOpen ? 0 : 1,
+          })
       )
       if (isOpen) markRead(peer)
     } else {
@@ -199,11 +199,21 @@ function ChatSession({ children }) {
         // the friend opened the chat (msg.from = the friend)
         markAllSeen(msg.from)
         break
-      case 'ERROR':
+      case 'ERROR': {
         console.warn('Server error:', msg.body)
+        // msg.ref = id of the message the server rejected (null for errors about no message).
+        // Mark that message failed right away and stop re-sending it on reconnect.
+        const rejected = msg.ref ? pendingRef.current.get(msg.ref) : null
+        if (rejected) {
+          pendingRef.current.delete(msg.ref)
+          clearTimeout(ackTimersRef.current.get(msg.ref))
+          ackTimersRef.current.delete(msg.ref)
+          patchMessage(rejected.peer, msg.ref, () => ({ status: 'failed' }))
+        }
         break
+      }
     }
-  }, [receiveMessage, advance, markAllSeen])
+  }, [receiveMessage, advance, markAllSeen, patchMessage])
 
   // Runs every time the connection becomes ready (first time and after each reconnect).
   const handleOnline = useCallback(() => {
@@ -224,14 +234,14 @@ function ChatSession({ children }) {
     if (!token) return
     let cancelled = false
     fetchConversations()
-      .then((list) => {
-        if (cancelled) return
-        setConversations(list.map(toUiConversation))
-        setConversationsStatus('ready')
-      })
-      .catch(() => {
-        if (!cancelled) setConversationsStatus((s) => (s === 'ready' ? s : 'error'))
-      })
+        .then((list) => {
+          if (cancelled) return
+          setConversations(list.map(toUiConversation))
+          setConversationsStatus('ready')
+        })
+        .catch(() => {
+          if (!cancelled) setConversationsStatus((s) => (s === 'ready' ? s : 'error'))
+        })
     return () => {
       cancelled = true
     }

@@ -10,11 +10,13 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 
 public interface MessageRepository extends JpaRepository<Message, String> {
-    List<Message> findByToAndTimestampGreaterThanOrderByTimestampAsc(String to, long since);
-  
+    // >= (not >) so a message with exactly the same millisecond as "since" is never skipped;
+    // clients remove the occasional repeat by message id.
+    List<Message> findByToAndTimestampGreaterThanEqualOrderByTimestampAsc(String to, long since);
+
     @Query(value = "SELECT * FROM messages "
             + "WHERE ((sender = :a AND recipient = :b) OR (sender = :b AND recipient = :a)) "
-            + "AND sent_at > :since "
+            + "AND sent_at >= :since "
             + "ORDER BY sent_at ASC, id ASC", nativeQuery = true)
     List<Message> findConversation(@Param("a") String a,
                                    @Param("b") String b,
@@ -26,7 +28,7 @@ public interface MessageRepository extends JpaRepository<Message, String> {
             + "ORDER BY sent_at DESC, id DESC", nativeQuery = true)
     List<Message> findAllInvolving(@Param("user") String user);
 
-        // Marks every unread message from friend to user as read (and delivered).
+    // Marks every unread message from friend to user as read (and delivered).
     @Modifying
     @Transactional
     @Query(value = "UPDATE messages SET is_read = TRUE, delivered = TRUE "

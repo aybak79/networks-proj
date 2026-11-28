@@ -1,6 +1,7 @@
 package com.networksproj.server.config;
 
 import com.networksproj.server.service.JwtService;
+import com.networksproj.server.service.MetricsService;
 
 import org.springframework.context.annotation.Configuration;
 import org.springframework.messaging.Message;
@@ -16,15 +17,21 @@ import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBr
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
 import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
 
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
+
 @Configuration
 @EnableWebSocketMessageBroker
 public class StompConfig implements WebSocketMessageBrokerConfigurer {
 
     private final JwtService jwt;
+    private final MetricsService metrics;
 
-    // Spring injects JwtService because it is a @Service bean
-    public StompConfig(JwtService jwt) {
+    // Spring injects both because they are @Service beans
+    public StompConfig(JwtService jwt, MetricsService metrics) {
         this.jwt = jwt;
+        this.metrics = metrics;
     }
 
     @Override
@@ -49,6 +56,12 @@ public class StompConfig implements WebSocketMessageBrokerConfigurer {
                 StompHeaderAccessor accessor =
                         MessageHeaderAccessor.getAccessor(message, StompHeaderAccessor.class);
 
+                // Count every STOMP frame the client sends (CONNECT, SUBSCRIBE, SEND, ...),
+                // headers included, like the raw handler counts every frame it receives.
+                if (accessor != null && accessor.getCommand() != null) {
+                    metrics.bytesProcessed(frameSize(message, accessor));
+                }
+
                 if (accessor != null && StompCommand.CONNECT.equals(accessor.getCommand())) {
 
                     // The token travels in a STOMP header: Authorization: Bearer <jwt>
@@ -69,5 +82,24 @@ public class StompConfig implements WebSocketMessageBrokerConfigurer {
                 return message;
             }
         });
+    }
+
+    // Size in bytes of the STOMP frame as it travelled over the socket:
+    //   COMMAND\n  header:value\n ...  \n  body  NUL
+    private static int frameSize(Message<?> message, StompHeaderAccessor accessor) {
+        int size = accessor.getCommand().name().length() + 1;
+
+        for (Map.Entry<String, List<String>> header : accessor.toNativeHeaderMap().entrySet()) {
+            int key = header.getKey().getBytes(StandardCharsets.UTF_8).length;
+            for (String value : header.getValue()) {
+                size += key + 1 + value.getBytes(StandardCharsets.UTF_8).length + 1;
+            }
+        }
+
+        size += 1; // blank line between the headers and the body
+        if (message.getPayload() instanceof byte[] body) {
+            size += body.length;
+        }
+        return size + 1; // the NUL that ends the frame
     }
 }
