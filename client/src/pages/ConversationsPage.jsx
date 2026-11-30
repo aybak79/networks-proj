@@ -13,7 +13,7 @@ import './ConversationsPage.css'
 export default function ConversationsPage() {
   const navigate = useNavigate()
   const { signOut } = useAuth()
-  const { connection, retry, conversations, conversationsStatus, reloadConversations } = useChat()
+  const { connection, retry, conversations, conversationsStatus, reloadConversations, presenceOf } = useChat()
   const [query, setQuery] = useState('')
 
   const menuItems = [
@@ -48,7 +48,7 @@ export default function ConversationsPage() {
   } else {
     body = (
       <div className="convos__list">
-        {visible.map((c) => <ConversationItem key={c.id} {...c} />)}
+        {visible.map((c) => <ConversationItem key={c.id} {...c} online={presenceOf(c.id) === 'online'} />)}
       </div>
     )
   }

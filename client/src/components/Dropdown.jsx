@@ -4,7 +4,8 @@ import Avatar from './Avatar'
 import './Dropdown.css'
 
 // Pick one option from a list. `options` is an array of names, `value` the chosen name (or null).
-export default function Dropdown({ options, value, onChange, placeholder }) {
+// `getPresence(name)` (optional) returns 'online' | 'offline' | null for the dot on each row's avatar.
+export default function Dropdown({ options, value, onChange, placeholder, getPresence }) {
   const [open, setOpen] = useState(false)
   const ref = useRef(null)
 
@@ -46,7 +47,7 @@ export default function Dropdown({ options, value, onChange, placeholder }) {
               className={`dropdown__item ${name === value ? 'dropdown__item--selected' : ''}`}
               onClick={() => { onChange(name); setOpen(false) }}
             >
-              <Avatar size={32} />
+              <Avatar size={32} presence={getPresence?.(name)} />
               <span className="dropdown__name">{name}</span>
             </button>
           ))}

@@ -1,0 +1,9 @@
+/* Figma: full width, 12px gap, 10px padding, 1px lines in the primary color at 30% */
+.unread {
+  display: flex; align-items: center; justify-content: center; gap: 12px; flex-shrink: 0;
+  margin: 10px -16px 0; padding: 10px; /* -16px = the chat list's side padding, so the lines reach the screen edges */
+  scroll-margin-top: 24px; /* leaves a little of the earlier messages visible when we scroll here */
+}
+.unread__line { flex: 1; min-width: 1px; height: 1px; background: color-mix(in srgb, var(--primary) 30%, transparent); }
+.unread__label { font-size: 12px; font-weight: 600; color: var(--primary); white-space: nowrap; }
+.unread + .msg { margin-top: 10px; }

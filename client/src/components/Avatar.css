@@ -1,1 +1,9 @@
-.avatar { flex-shrink: 0; fill: var(--text); }
+.avatar { position: relative; display: inline-flex; flex-shrink: 0; }
+.avatar svg { fill: var(--text); }
+/* The ring around the dot has the color of whatever is behind the avatar (--presence-ring) */
+.avatar__dot {
+  position: absolute; right: 0; bottom: -0.5px; box-sizing: border-box;
+  border-style: solid; border-color: var(--presence-ring, var(--bg)); border-radius: 50%;
+}
+.avatar__dot--online { background: var(--success); }
+.avatar__dot--offline { background: var(--text-muted); }

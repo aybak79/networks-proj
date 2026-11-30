@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { Fragment, useEffect, useRef } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, EllipsisVertical, Phone, Video } from 'lucide-react'
 import Avatar from '../components/Avatar'
@@ -6,6 +6,7 @@ import ConnectionBanner from '../components/ConnectionBanner'
 import InputBar from '../components/InputBar'
 import MessageBubble from '../components/MessageBubble'
 import StateView from '../components/StateView'
+import UnreadDivider from '../components/UnreadDivider'
 import { useChat } from '../context/chatContext'
 import './ChatPage.css'
 
@@ -15,12 +16,16 @@ export default function ChatPage() {
   const { id: peer } = useParams() // the friend's username
   const {
     connection, retry, messagesByPeer, historyStatus,
-    openChat, closeChat, reloadHistory, sendMessage,
+    openChat, closeChat, reloadHistory, sendMessage, unreadMarkers, presenceOf,
   } = useChat()
   const bottomRef = useRef(null)
+  const dividerRef = useRef(null)
+  const firstScrollDone = useRef(false)
 
   const messages = messagesByPeer[peer] ?? NO_MESSAGES
   const status = historyStatus[peer] ?? 'loading'
+  const marker = unreadMarkers[peer] // { messageId, count } | null (nothing unread) | undefined (not checked yet)
+  const presence = presenceOf(peer) // 'online' | 'offline' | null (unknown)
 
   // Opening the chat loads its history and marks it as read; leaving it stops that
   useEffect(() => {
@@ -28,17 +33,36 @@ export default function ChatPage() {
     return () => closeChat(peer)
   }, [peer, openChat, closeChat])
 
-  // Scroll to the newest message whenever the list changes
+  // First time the messages are shown: jump to the unread divider if there is one, otherwise to the newest message.
+  // After that, scroll to the newest message whenever the list changes.
   useEffect(() => {
+    if (messages.length === 0) return
+    if (!firstScrollDone.current) {
+      if (status !== 'ready' || marker === undefined) return // wait until we know where the divider goes
+      firstScrollDone.current = true
+      const target = marker ? dividerRef.current : bottomRef.current
+      target?.scrollIntoView({ block: marker ? 'start' : 'end' })
+      return
+    }
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages])
+  }, [messages, status, marker])
 
   return (
     <div className="chat">
       <header className="chat__header">
         <Link to="/chats" className="icon-btn" aria-label="Back"><ArrowLeft size={24} /></Link>
         <Avatar size={20} />
-        <span className="chat__name">{peer}</span>
+        <div className="chat__who">
+          <div className={`chat__name-wrap ${presence ? 'chat__name-wrap--with-status' : ''}`}>
+            <span className="chat__name">{peer}</span>
+          </div>
+          {presence && (
+            <div className="chat__status">
+              <span className={`chat__dot chat__dot--${presence}`} />
+              <span>{presence === 'online' ? 'Online' : 'Offline'}</span>
+            </div>
+          )}
+        </div>
         <button type="button" className="icon-btn" aria-label="Video call"><Video size={22} /></button>
         <button type="button" className="icon-btn" aria-label="Voice call"><Phone size={19} /></button>
         <button type="button" className="icon-btn" aria-label="Menu"><EllipsisVertical size={20} /></button>
@@ -57,7 +81,12 @@ export default function ChatPage() {
       )}
       {messages.length > 0 && (
         <div className="chat__list">
-          {messages.map((m) => <MessageBubble key={m.id} {...m} />)}
+          {messages.map((m) => (
+            <Fragment key={m.id}>
+              {marker?.messageId === m.id && <UnreadDivider count={marker.count} ref={dividerRef} />}
+              <MessageBubble {...m} />
+            </Fragment>
+          ))}
           <div ref={bottomRef} />
         </div>
       )}

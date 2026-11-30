@@ -27,7 +27,7 @@ export function toUiMessage(m, me) {
     text: m.body,
     timestamp: m.timestamp,
     time: formatClock(m.timestamp),
-    ...(mine ? { status: m.read ? 'seen' : m.delivered ? 'delivered' : 'sent' } : {}),
+    ...(mine ? { status: m.read ? 'seen' : m.delivered ? 'delivered' : 'sent' } : { unread: m.read === false }),
   }
 }
 

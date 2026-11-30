@@ -17,7 +17,7 @@
 .dropdown__list {
   position: absolute; top: 100%; left: 50%; transform: translateX(-50%); z-index: 10;
   display: flex; flex-direction: column; padding: 8px;
-  width: max-content; min-width: 233px; max-width: 100%; max-height: min(260px, 45dvh); overflow-y: auto;
+  width: max-content; min-width: 233px; max-width: 100%; max-height: min(260px, 35dvh); overflow-y: auto;
   background: var(--surface); border-radius: 12px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
 }
@@ -27,7 +27,8 @@
   background: none; border: none; border-radius: 8px; cursor: pointer;
   color: var(--text); font: inherit; font-size: 16px;
 }
-.dropdown__item--selected { background: var(--bubble-received); }
+.dropdown__item { --presence-ring: var(--surface); }
+.dropdown__item--selected { background: var(--bubble-received); --presence-ring: var(--bubble-received); }
 .dropdown__name {
   flex: 1; min-width: 149px; text-align: left;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;

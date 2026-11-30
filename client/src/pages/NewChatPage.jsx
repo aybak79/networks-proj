@@ -12,7 +12,7 @@ import './NewChatPage.css'
 
 export default function NewChatPage() {
   const navigate = useNavigate()
-  const { connection, retry } = useChat()
+  const { connection, retry, presenceOf } = useChat()
   const [users, setUsers] = useState([]) // usernames of everyone else
   const [status, setStatus] = useState('loading') // 'loading' | 'ready' | 'error'
   const [attempt, setAttempt] = useState(0)
@@ -58,7 +58,7 @@ export default function NewChatPage() {
     body = (
         <div className="newchat__body">
           <p className="newchat__label">Select a user</p>
-          <Dropdown options={users} value={selected} onChange={setSelected} placeholder="Select a user" />
+          <Dropdown options={users} value={selected} onChange={setSelected} placeholder="Select a user" getPresence={presenceOf} />
           <Button disabled={!selected} onClick={startChat}>Start chat</Button>
         </div>
     )

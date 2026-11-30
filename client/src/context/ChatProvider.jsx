@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { fetchConversations, fetchHistory, markConversationRead } from '../services/chatApi'
+import { fetchConversations, fetchHistory, fetchPresence, markConversationRead } from '../services/chatApi'
 import { createChatClient } from '../services/realtime/chatClient'
 import { getLastTimestamp, getStoredProtocol, setLastTimestamp, storeProtocol } from '../services/session'
 import { newId } from '../utils/id'
@@ -26,6 +26,11 @@ function ChatSession({ children }) {
   const [conversationsStatus, setConversationsStatus] = useState('loading') // loading | ready | error
   const [messagesByPeer, setMessagesByPeer] = useState({}) // { friend: [message, ...] }
   const [historyStatus, setHistoryStatus] = useState({}) // { friend: 'loading' | 'ready' | 'error' }
+  // Where the "N unread messages" divider goes in an open chat: { friend: { messageId, count } }.
+  // null = checked, nothing was unread. Missing = not checked yet. Removed when you leave the chat.
+  const [unreadMarkers, setUnreadMarkers] = useState({})
+  // Usernames connected right now (a Set), or null while we cannot know (offline / still loading)
+  const [online, setOnline] = useState(null)
 
   const clientRef = useRef(null)
   const activePeerRef = useRef(null) // the chat that is open right now
@@ -106,26 +111,46 @@ function ChatSession({ children }) {
       if (newest > getLastTimestamp(username)) setLastTimestamp(username, newest)
       setMessagesByPeer((prev) => ({ ...prev, [peer]: mergeMessages(prev[peer] ?? [], ui) }))
       setHistoryStatus((prev) => ({ ...prev, [peer]: 'ready' }))
+      return ui
     } catch {
       setHistoryStatus((prev) => ({ ...prev, [peer]: prev[peer] === 'ready' ? 'ready' : 'error' }))
+      return null
     }
   }, [username])
+
+  // Loads the chat, remembers which messages were unread (for the divider), THEN marks it read.
+  // The order matters: once the server has marked them read, they no longer look unread.
+  const openHistory = useCallback((peer) => {
+    loadHistory(peer).then((list) => {
+      if (!list || activePeerRef.current !== peer) return
+      const unread = list.filter((m) => m.from === 'them' && m.unread)
+      setUnreadMarkers((prev) =>
+        peer in prev ? prev : { ...prev, [peer]: unread.length ? { messageId: unread[0].id, count: unread.length } : null }
+      )
+      markRead(peer)
+    })
+  }, [loadHistory, markRead])
 
   const openChat = useCallback((peer) => {
     activePeerRef.current = peer
     setHistoryStatus((prev) => ({ ...prev, [peer]: prev[peer] ?? 'loading' }))
-    loadHistory(peer)
-    markRead(peer)
-  }, [loadHistory, markRead])
+    openHistory(peer)
+  }, [openHistory])
 
   const closeChat = useCallback((peer) => {
-    if (activePeerRef.current === peer) activePeerRef.current = null
+    if (activePeerRef.current !== peer) return
+    activePeerRef.current = null
+    setUnreadMarkers((prev) => {
+      if (!(peer in prev)) return prev
+      const { [peer]: removed, ...rest } = prev // eslint-disable-line no-unused-vars
+      return rest
+    })
   }, [])
 
   const reloadHistory = useCallback((peer) => {
     setHistoryStatus((prev) => ({ ...prev, [peer]: 'loading' }))
-    loadHistory(peer)
-  }, [loadHistory])
+    openHistory(peer)
+  }, [openHistory])
 
   // ----- sending -----
 
@@ -161,18 +186,19 @@ function ChatSession({ children }) {
     setMessagesByPeer((prev) => ({ ...prev, [peer]: mergeMessages(prev[peer] ?? [], [toUiMessage(msg, username)]) }))
     clientRef.current?.sendDelivered(msg.id) // lets the sender see the green check
 
+    // a message for the chat that is open right now is seen immediately, so mark it read (CHAT or SYNC)
+    const isOpen = activePeerRef.current === peer
     if (msg.type === 'CHAT') {
-      const isOpen = activePeerRef.current === peer
       setConversations((prev) =>
           upsertConversation(prev, {
             friend: peer, lastMessage: msg.body, timestamp: msg.timestamp, unreadDelta: isOpen ? 0 : 1,
           })
       )
-      if (isOpen) markRead(peer)
     } else {
       // SYNC: let the server's numbers (last message, unread) replace our local guess
       scheduleConversationsReload()
     }
+    if (isOpen) markRead(peer)
   }, [username, markRead, scheduleConversationsReload])
 
   const handleMessage = useCallback((msg) => {
@@ -199,6 +225,16 @@ function ChatSession({ children }) {
         // the friend opened the chat (msg.from = the friend)
         markAllSeen(msg.from)
         break
+      case 'PRESENCE':
+        // msg.from went online or offline. Ignored while we do not know the full list yet.
+        setOnline((prev) => {
+          if (prev === null) return prev
+          const next = new Set(prev)
+          if (msg.body === 'ONLINE') next.add(msg.from)
+          else next.delete(msg.from)
+          return next
+        })
+        break
       case 'ERROR': {
         console.warn('Server error:', msg.body)
         // msg.ref = id of the message the server rejected (null for errors about no message).
@@ -219,13 +255,17 @@ function ChatSession({ children }) {
   const handleOnline = useCallback(() => {
     // STOMP has no SYNC, so always catch up over REST
     loadConversations()
-    if (activePeerRef.current) loadHistory(activePeerRef.current)
+    // who is online right now (the server only pushes changes after this)
+    fetchPresence().then((list) => setOnline(new Set(list))).catch(() => {})
+    // the open chat may have missed messages while we were away: reload it and mark what we now see as read
+    const open = activePeerRef.current
+    if (open) loadHistory(open).then((list) => list && activePeerRef.current === open && markRead(open))
     // send again anything the server never acknowledged (duplicates are ignored by id)
     for (const [id, { peer, text }] of pendingRef.current) {
       patchMessage(peer, id, (m) => (m.status === 'failed' ? { status: 'sending' } : {}))
       transmit(id, peer, text)
     }
-  }, [loadConversations, loadHistory, patchMessage, transmit])
+  }, [loadConversations, loadHistory, markRead, patchMessage, transmit])
 
   // ----- lifecycle -----
 
@@ -247,6 +287,18 @@ function ChatSession({ children }) {
     }
   }, [token])
 
+  // Connection state for the banner. Without a connection we cannot know who is online.
+  const handleState = useCallback((state) => {
+    setConnection(state)
+    if (state !== 'online') setOnline(null)
+  }, [])
+
+  // 'online', 'offline', or null when unknown
+  const presenceOf = useCallback(
+    (name) => (online === null ? null : online.has(name) ? 'online' : 'offline'),
+    [online]
+  )
+
   // (Re)creates the connection when the user or the protocol changes
   useEffect(() => {
     if (!token) return
@@ -255,7 +307,7 @@ function ChatSession({ children }) {
       token,
       protocol,
       getSince: () => Math.max(0, getLastTimestamp(username) - 1),
-      onState: setConnection,
+      onState: handleState,
       onOnline: handleOnline,
       onMessage: handleMessage,
     })
@@ -265,7 +317,7 @@ function ChatSession({ children }) {
       client.stop()
       clientRef.current = null
     }
-  }, [token, username, protocol, handleOnline, handleMessage])
+  }, [token, username, protocol, handleOnline, handleMessage, handleState])
 
   useEffect(() => {
     const ackTimers = ackTimersRef.current
@@ -286,6 +338,7 @@ function ChatSession({ children }) {
     connection, retry, protocol, setProtocol,
     conversations, conversationsStatus, reloadConversations,
     messagesByPeer, historyStatus, openChat, closeChat, reloadHistory, sendMessage,
+    unreadMarkers, presenceOf,
   }
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>
 }

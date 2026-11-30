@@ -2,10 +2,22 @@
 /* Figma header: 53px high, 10px sides, 30px between the items */
 .chat__header { display: flex; align-items: center; gap: 30px; height: 53px; padding: 0 10px; background: var(--surface); }
 .chat__header .icon-btn { padding: 5px; margin: -5px; } /* bigger tap area, same layout */
+/* name block: with the Online/Offline row the block is the full 53px (name above, 20px status row below) */
+.chat__who { flex: 1; min-width: 0; align-self: stretch; display: flex; flex-direction: column; }
+.chat__name-wrap { flex: 1; min-height: 0; display: flex; align-items: center; min-width: 0; }
+.chat__name-wrap--with-status { align-items: flex-end; }
 .chat__name {
-  flex: 1; min-width: 0; font-size: 16px; font-weight: 600;
+  min-width: 0; font-size: 16px; font-weight: 600;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+.chat__status {
+  display: flex; align-items: center; gap: 10px; height: 20px; padding: 5px 2px;
+  font-size: 12px; color: var(--text-muted); white-space: nowrap;
+}
+/* 6px dot with a 1px ring in the header color (Figma: 6px dot, 8px with its ring) */
+.chat__dot { flex-shrink: 0; width: 6px; height: 6px; border-radius: 50%; box-shadow: 0 0 0 1px var(--surface); }
+.chat__dot--online { background: var(--success); }
+.chat__dot--offline { background: var(--text-muted); }
 .chat__list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; padding: 16px; }
 
 /* very narrow phones: tighter gaps so the contact name still has room */
