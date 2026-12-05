@@ -13,6 +13,10 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.socket.*;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
 
+import org.springframework.scheduling.annotation.Scheduled;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
 import tools.jackson.databind.ObjectMapper;
 
 import java.nio.charset.StandardCharsets;
@@ -23,6 +27,9 @@ import java.util.List;
 public class RawChatWebSocketHandler extends TextWebSocketHandler {
     private final MetricsService metrics;
     private final SessionService sessions;
+    private final Map<WebSocketSession, Long> lastSeen = new ConcurrentHashMap<>();
+    private static final long PING_EVERY_MS = 3000;
+    private static final long DEAD_AFTER_MS = 9000;
     private final ChatService chat;
     private final ObjectMapper mapper;
     private final MessageDispatcher dispatcher;
@@ -41,6 +48,7 @@ public class RawChatWebSocketHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
+        lastSeen.put(session, System.currentTimeMillis());
         metrics.connectionOpened();
         System.out.println("Connected: " + authenticatedUser(session)
                 + " (" + session.getId() + ")");
@@ -50,7 +58,7 @@ public class RawChatWebSocketHandler extends TextWebSocketHandler {
     @Override
     protected void handleTextMessage(
             WebSocketSession session, TextMessage message) throws Exception {
-
+          lastSeen.put(session, System.currentTimeMillis()); 
         String payload = message.getPayload();
 
         // Count the bytes received (every frame, valid or not).
@@ -235,7 +243,7 @@ public class RawChatWebSocketHandler extends TextWebSocketHandler {
     @Override
     public void afterConnectionClosed(
             WebSocketSession session, CloseStatus status) {
-
+             if (lastSeen.remove(session) == null) return; 
         String user = sessions.remove(session);
         metrics.connectionClosed();
 
@@ -244,4 +252,29 @@ public class RawChatWebSocketHandler extends TextWebSocketHandler {
             presence.announce(user, false);
         }
     }
+
+
+
+@Override
+protected void handlePongMessage(WebSocketSession session, PongMessage message) {
+    lastSeen.put(session, System.currentTimeMillis());
+}
+
+@Scheduled(fixedRate = PING_EVERY_MS)
+public void pingAll() {
+    long now = System.currentTimeMillis();
+    for (Map.Entry<WebSocketSession, Long> e : lastSeen.entrySet()) {
+        WebSocketSession s = e.getKey();
+        if (now - e.getValue() > DEAD_AFTER_MS) {
+            System.out.println("No pong, dropping " + s.getId());
+            afterConnectionClosed(s, CloseStatus.GOING_AWAY); // updates the count and presence now
+            try { s.close(CloseStatus.GOING_AWAY); } catch (Exception ignored) {}
+        } else {
+            synchronized (s) {
+                try { if (s.isOpen()) s.sendMessage(new PingMessage()); }
+                catch (Exception ignored) {}
+            }
+        }
+    }
+}
 }

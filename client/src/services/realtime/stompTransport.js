@@ -15,8 +15,8 @@ export function connectStomp({ token, onOpen, onMessage, onClose }) {
     brokerURL: `${WS_BASE}/ws-stomp`,
     connectHeaders: { Authorization: `Bearer ${token}` },
     reconnectDelay: 0, // chatClient.js decides when to reconnect
-    heartbeatIncoming: 0,
-    heartbeatOutgoing: 0,
+    heartbeatIncoming: 3000,
+    heartbeatOutgoing: 3000,
     onConnect: () => {
       client.subscribe('/user/queue/messages', (frame) => {
         try {
