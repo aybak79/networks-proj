@@ -58,6 +58,7 @@ export default function MetricsPage() {
   } else {
     const data = formatBytes(metrics.totalBytes)
     const rate = formatBytes(metrics.bytesPerSecond)
+    const perMsg = (bytes, msgs) => (msgs > 0 ? Math.round(bytes / msgs) : '–')
     body = (
       <div className="metrics__body">
         <div className="metrics__row">
@@ -75,6 +76,18 @@ export default function MetricsPage() {
         <div className="metrics__row">
           <StatCard label="Data per second" value={rate.value} unit={`${rate.unit}/s`} />
           <StatCard label="Uptime" value={formatUptime(metrics.uptimeSeconds)} />
+        </div>
+        <div className="metrics__row">
+          <StatCard label="Avg delivery latency" value={metrics.avgLatencyMs.toFixed(1)} unit="ms" />
+          <StatCard label="Latency samples" value={metrics.latencySamples} />
+        </div>
+        <div className="metrics__row">
+          <StatCard label="RAW bytes / message" value={perMsg(metrics.rawBytes, metrics.rawMessages)} unit="B" />
+          <StatCard label="STOMP bytes / message" value={perMsg(metrics.stompBytes, metrics.stompMessages)} unit="B" />
+        </div>
+        <div className="metrics__row">
+          <StatCard label="Last catch-up time" value={metrics.lastCatchUpMs} unit="ms" />
+          <StatCard label="Messages caught up" value={metrics.lastCatchUpMessages} />
         </div>
         <p className="metrics__updated">
           Updated {updatedAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
