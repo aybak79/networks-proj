@@ -39,7 +39,12 @@ public class ChatController {
             return;
         }
 
-        if (msg.getBody() != null && msg.getBody().length() > 2000) {
+        if (msg.getBody() == null) {
+            sendError(sender, "CHAT requires a body", msg.getId());
+            return;
+        }
+
+        if (msg.getBody().length() > 2000) {
             sendError(sender, "Message too long (max 2000 characters)", msg.getId());
             return;
         }
@@ -55,7 +60,7 @@ public class ChatController {
 
         Message saved = chatService.saveIfNew(msg);
         if (saved != null) {
-            metrics.messageProcessed();
+            metrics.stompMessageProcessed();
             // Deliver over whichever protocol the recipient is using (RAW and/or STOMP).
             dispatcher.toUser(saved.getTo(), saved);
         }

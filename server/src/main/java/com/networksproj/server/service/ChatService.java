@@ -17,10 +17,12 @@ import java.util.HashMap;
 public class ChatService {
     private final MessageRepository repo;
     private final UserRepository users;
+    private final MetricsService metrics;
 
-    public ChatService(MessageRepository repo, UserRepository users) {
+    public ChatService(MessageRepository repo, UserRepository users, MetricsService metrics) {
         this.repo = repo;
         this.users = users;
+        this.metrics = metrics;
     }
 
     public boolean userExists(String username) {
@@ -70,6 +72,8 @@ public class ChatService {
         if (!m.isDelivered()) {
             m.setDelivered(true);
             repo.save(m);
+            // Delivery latency: now minus the server time the message was saved (set in saveIfNew).
+            metrics.deliveryLatency(System.currentTimeMillis() - m.getTimestamp());
         }
         return m;
     }

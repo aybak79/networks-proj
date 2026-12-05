@@ -59,7 +59,7 @@ public class StompConfig implements WebSocketMessageBrokerConfigurer {
                 // Count every STOMP frame the client sends (CONNECT, SUBSCRIBE, SEND, ...),
                 // headers included, like the raw handler counts every frame it receives.
                 if (accessor != null && accessor.getCommand() != null) {
-                    metrics.bytesProcessed(frameSize(message, accessor));
+                    metrics.stompBytesProcessed(frameSize(message, accessor));
                 }
 
                 if (accessor != null && StompCommand.CONNECT.equals(accessor.getCommand())) {

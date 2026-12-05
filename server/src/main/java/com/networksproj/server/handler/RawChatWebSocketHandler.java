@@ -17,6 +17,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
+import java.util.List;
 
 @Component
 public class RawChatWebSocketHandler extends TextWebSocketHandler {
@@ -53,7 +54,7 @@ public class RawChatWebSocketHandler extends TextWebSocketHandler {
         String payload = message.getPayload();
 
         // Count the bytes received (every frame, valid or not).
-        metrics.bytesProcessed(payload.getBytes(StandardCharsets.UTF_8).length);
+        metrics.rawBytesProcessed(payload.getBytes(StandardCharsets.UTF_8).length);
 
         // The identity comes from the verified token, never from the message.
         String user = authenticatedUser(session);
@@ -96,7 +97,7 @@ public class RawChatWebSocketHandler extends TextWebSocketHandler {
     // Registers a user and retrieves their missed messages.
     private void handleJoin(WebSocketSession session, Message msg)
             throws Exception {
-
+        long joinStart = System.currentTimeMillis();
         if (msg.getFrom().isBlank()) {
             sendError(session, null, "Username cannot be empty", msg.getId());
             return;
@@ -120,11 +121,14 @@ public class RawChatWebSocketHandler extends TextWebSocketHandler {
                 "server", msg.getFrom(), "JOIN successful", System.currentTimeMillis()));
 
         // Retrieve messages missed while offline.
-        for (Message missed : chat.missedMessages(msg.getFrom(), since)) {
+        List<Message> missedList = chat.missedMessages(msg.getFrom(), since);
+        for (Message missed : missedList) {
             Message syncMessage = new Message(missed.getId(), MessageType.SYNC,
                     missed.getFrom(), missed.getTo(), missed.getBody(), missed.getTimestamp());
             send(session, syncMessage);
         }
+        // Metric 3: time from JOIN received to the last SYNC sent.
+        metrics.catchUp(System.currentTimeMillis() - joinStart, missedList.size());
 
         // Let everyone else know this user is online now.
         presence.announce(msg.getFrom(), true);
@@ -166,7 +170,7 @@ public class RawChatWebSocketHandler extends TextWebSocketHandler {
         }
 
         // Count only new, accepted chat messages.
-        metrics.messageProcessed();
+        metrics.rawMessageProcessed();
 
         // Deliver to the recipient over whichever protocol they are using (RAW and/or STOMP).
         dispatcher.toUser(saved.getTo(), saved);
