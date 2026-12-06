@@ -19,6 +19,11 @@
 .chat__dot--online { background: var(--success); }
 .chat__dot--offline { background: var(--text-muted); }
 .chat__list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; padding: 16px; }
+.chat__secret { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 6px 8px; padding: 8px 12px; background: var(--surface); border-top: 1px solid var(--bubble-received); }
+.chat__secret label { font-size: 12px; font-weight: 600; }
+.chat__secret input { min-width: 0; padding: 7px 9px; border: 1px solid var(--text-muted); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: 13px; }
+.chat__secret button { padding: 7px 10px; border: 0; border-radius: 8px; background: var(--primary); color: var(--on-primary); font: inherit; cursor: pointer; }
+.chat__secret small { grid-column: 1 / -1; color: var(--text-muted); font-size: 11px; }
 
 /* very narrow phones: tighter gaps so the contact name still has room */
 @media (max-width: 360px) {

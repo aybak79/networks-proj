@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, EllipsisVertical, Phone, Video } from 'lucide-react'
 import Avatar from '../components/Avatar'
@@ -17,6 +17,7 @@ export default function ChatPage() {
   const {
     connection, retry, messagesByPeer, historyStatus,
     openChat, closeChat, reloadHistory, sendMessage, unreadMarkers, presenceOf,
+    chatSecrets, setChatSecret,
   } = useChat()
   const bottomRef = useRef(null)
   const dividerRef = useRef(null)
@@ -26,6 +27,8 @@ export default function ChatPage() {
   const status = historyStatus[peer] ?? 'loading'
   const marker = unreadMarkers[peer] // { messageId, count } | null (nothing unread) | undefined (not checked yet)
   const presence = presenceOf(peer) // 'online' | 'offline' | null (unknown)
+  const [secretDrafts, setSecretDrafts] = useState({})
+  const secretDraft = secretDrafts[peer] ?? chatSecrets[peer] ?? ''
 
   // Opening the chat loads its history and marks it as read; leaving it stops that
   useEffect(() => {
@@ -68,6 +71,16 @@ export default function ChatPage() {
         <button type="button" className="icon-btn" aria-label="Menu"><EllipsisVertical size={20} /></button>
       </header>
       <ConnectionBanner state={connection} onRetry={retry} />
+      <form className="chat__secret" onSubmit={(event) => { event.preventDefault(); setChatSecret(peer, secretDraft.trim()) }}>
+        <label htmlFor="chat-secret">Shared secret</label>
+        <input
+          id="chat-secret" type="password" autoComplete="off" value={secretDraft}
+          onChange={(event) => setSecretDrafts((prev) => ({ ...prev, [peer]: event.target.value }))}
+          placeholder="Agree on a secret in person"
+        />
+        <button type="submit">Save</button>
+        <small>{chatSecrets[peer] ? 'AES-256-GCM is enabled for this chat.' : 'Set the same secret on both phones to send encrypted messages.'}</small>
+      </form>
 
       {status === 'loading' && messages.length === 0 && <StateView type="loading" title="Loading..." />}
       {status === 'error' && messages.length === 0 && (
@@ -90,7 +103,7 @@ export default function ChatPage() {
           <div ref={bottomRef} />
         </div>
       )}
-      {(status === 'ready' || messages.length > 0) && <InputBar onSend={(text) => sendMessage(peer, text)} />}
+      {(status === 'ready' || messages.length > 0) && <InputBar disabled={!chatSecrets[peer]} onSend={(text) => sendMessage(peer, text)} />}
     </div>
   )
 }

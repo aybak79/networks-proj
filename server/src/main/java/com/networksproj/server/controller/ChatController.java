@@ -33,6 +33,7 @@ public class ChatController {
     public void send(@Payload Message msg, Principal principal) {
         if (principal == null) return;
         String sender = principal.getName();
+        System.out.println("Received CHAT body from " + sender + " to " + msg.getTo() + ": " + msg.getBody());
 
         if (msg.getId() == null || msg.getTo() == null) {
             sendError(sender, "id and to are required", msg.getId());

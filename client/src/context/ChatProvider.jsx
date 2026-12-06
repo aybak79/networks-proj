@@ -4,6 +4,7 @@ import { createChatClient } from '../services/realtime/chatClient'
 import { getLastTimestamp, getStoredProtocol, setLastTimestamp, storeProtocol } from '../services/session'
 import { newId } from '../utils/id'
 import { formatClock } from '../utils/time'
+import { decryptText, encryptText, isEncryptedBody } from '../utils/e2eCrypto'
 import { useAuth } from './authContext'
 import { STATUS_RANK, mergeMessages, toUiConversation, toUiMessage, upsertConversation } from './chatHelpers'
 import { ChatContext } from './chatContext'
@@ -25,12 +26,19 @@ function ChatSession({ children }) {
   const [conversations, setConversations] = useState([])
   const [conversationsStatus, setConversationsStatus] = useState('loading') // loading | ready | error
   const [messagesByPeer, setMessagesByPeer] = useState({}) // { friend: [message, ...] }
+  const messagesByPeerRef = useRef(messagesByPeer)
   const [historyStatus, setHistoryStatus] = useState({}) // { friend: 'loading' | 'ready' | 'error' }
   // Where the "N unread messages" divider goes in an open chat: { friend: { messageId, count } }.
   // null = checked, nothing was unread. Missing = not checked yet. Removed when you leave the chat.
   const [unreadMarkers, setUnreadMarkers] = useState({})
   // Usernames connected right now (a Set), or null while we cannot know (offline / still loading)
   const [online, setOnline] = useState(null)
+  const [chatSecrets, setChatSecrets] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(`chat-secrets:${username}`) ?? '{}') } catch { return {} }
+  })
+  const chatSecretsRef = useRef(chatSecrets)
+  useEffect(() => { chatSecretsRef.current = chatSecrets }, [chatSecrets])
+  useEffect(() => { messagesByPeerRef.current = messagesByPeer }, [messagesByPeer])
 
   const clientRef = useRef(null)
   const activePeerRef = useRef(null) // the chat that is open right now
@@ -39,18 +47,35 @@ function ChatSession({ children }) {
   const seenIdsRef = useRef(new Set()) // ids of messages received live (to ignore repeats)
   const reloadTimerRef = useRef(null)
 
+  const setChatSecret = useCallback((peer, secret) => {
+    setChatSecrets((prev) => {
+      const next = { ...prev }
+      if (secret) next[peer] = secret
+      else delete next[peer]
+      chatSecretsRef.current = next
+      localStorage.setItem(`chat-secrets:${username}`, JSON.stringify(next))
+      return next
+    })
+  }, [username])
+
+  const decodeBody = useCallback(async (body, peer) => {
+    if (!isEncryptedBody(body)) return body
+    return await decryptText(body, chatSecretsRef.current[peer], username, peer) ?? '🔒 Encrypted message'
+  }, [username])
+
   // ----- conversations list -----
 
   const loadConversations = useCallback(async () => {
     try {
       const list = await fetchConversations()
-      setConversations(list.map(toUiConversation))
+      const decoded = await Promise.all(list.map(async (c) => ({ ...c, lastMessage: await decodeBody(c.lastMessage, c.friend) })))
+      setConversations(decoded.map(toUiConversation))
       setConversationsStatus('ready')
     } catch {
       // keep showing the list we already have if a background refresh fails
       setConversationsStatus((s) => (s === 'ready' ? s : 'error'))
     }
-  }, [])
+  }, [decodeBody])
 
   const reloadConversations = useCallback(() => {
     setConversationsStatus('loading')
@@ -106,7 +131,10 @@ function ChatSession({ children }) {
   const loadHistory = useCallback(async (peer) => {
     try {
       const list = await fetchHistory(peer, 0)
-      const ui = list.map((m) => toUiMessage(m, username))
+      const ui = await Promise.all(list.map(async (m) => ({
+        ...toUiMessage(m, username), text: await decodeBody(m.body, peer),
+        ...(isEncryptedBody(m.body) ? { cipherBody: m.body, encrypted: true } : {}),
+      })))
       const newest = Math.max(0, ...ui.filter((m) => m.from === 'them').map((m) => m.timestamp))
       if (newest > getLastTimestamp(username)) setLastTimestamp(username, newest)
       setMessagesByPeer((prev) => ({ ...prev, [peer]: mergeMessages(prev[peer] ?? [], ui) }))
@@ -116,7 +144,7 @@ function ChatSession({ children }) {
       setHistoryStatus((prev) => ({ ...prev, [peer]: prev[peer] === 'ready' ? 'ready' : 'error' }))
       return null
     }
-  }, [username])
+  }, [username, decodeBody])
 
   // Loads the chat, remembers which messages were unread (for the divider), THEN marks it read.
   // The order matters: once the server has marked them read, they no longer look unread.
@@ -156,34 +184,45 @@ function ChatSession({ children }) {
 
   // Sends a message over the live connection. If we are offline this does nothing and
   // the message stays "sending" until handleOnline() sends it again.
-  const transmit = useCallback((id, peer, text) => {
-    if (!clientRef.current?.sendChat(id, peer, text)) return
+  const transmit = useCallback((id, peer, body) => {
+    if (!clientRef.current?.sendChat(id, peer, body)) return
     clearTimeout(ackTimersRef.current.get(id))
     ackTimersRef.current.set(id, setTimeout(() => {
       patchMessage(peer, id, (m) => (m.status === 'sending' ? { status: 'failed' } : {}))
     }, ACK_TIMEOUT_MS))
   }, [patchMessage])
 
-  const sendMessage = useCallback((peer, text) => {
+  const sendMessage = useCallback(async (peer, text) => {
     const id = newId() // the server uses this id to ignore duplicates if we ever send it twice
-    pendingRef.current.set(id, { peer, text })
-    const message = { id, from: 'me', text, timestamp: null, time: formatClock(Date.now()), status: 'sending' }
+    const secret = chatSecretsRef.current[peer]
+    if (!secret) return false
+    const body = await encryptText(text, secret, username, peer)
+    if (body.length > 2000) {
+      window.alert('This message is too long after encryption. Please shorten it.')
+      return false
+    }
+    pendingRef.current.set(id, { peer, body })
+    // Insert optimistically only after encryption and size validation.
+    const message = { id, from: 'me', text, timestamp: null, time: formatClock(Date.now()), status: 'sending', ...(secret ? { encrypted: true, cipherBody: body } : {}) }
     setMessagesByPeer((prev) => ({ ...prev, [peer]: [...(prev[peer] ?? []), message] }))
-    setConversations((prev) =>
-        upsertConversation(prev, { friend: peer, lastMessage: text, timestamp: Date.now(), resetUnread: true })
-    )
-    transmit(id, peer, text)
-  }, [transmit])
+    setConversations((prev) => upsertConversation(prev, { friend: peer, lastMessage: text, timestamp: Date.now(), resetUnread: true }))
+    transmit(id, peer, body)
+    return true
+  }, [transmit, username])
 
   // ----- incoming -----
 
-  const receiveMessage = useCallback((msg) => {
+  const receiveMessage = useCallback(async (msg) => {
     if (seenIdsRef.current.has(msg.id)) return // already handled (e.g. sent again as SYNC)
     seenIdsRef.current.add(msg.id)
 
     const peer = msg.from
     if (msg.timestamp > getLastTimestamp(username)) setLastTimestamp(username, msg.timestamp)
-    setMessagesByPeer((prev) => ({ ...prev, [peer]: mergeMessages(prev[peer] ?? [], [toUiMessage(msg, username)]) }))
+    const text = await decodeBody(msg.body, peer)
+    setMessagesByPeer((prev) => ({ ...prev, [peer]: mergeMessages(prev[peer] ?? [], [{
+      ...toUiMessage(msg, username), text,
+      ...(isEncryptedBody(msg.body) ? { encrypted: true, cipherBody: msg.body } : {}),
+    }]) }))
     clientRef.current?.sendDelivered(msg.id) // lets the sender see the green check
 
     // a message for the chat that is open right now is seen immediately, so mark it read (CHAT or SYNC)
@@ -191,7 +230,7 @@ function ChatSession({ children }) {
     if (msg.type === 'CHAT') {
       setConversations((prev) =>
           upsertConversation(prev, {
-            friend: peer, lastMessage: msg.body, timestamp: msg.timestamp, unreadDelta: isOpen ? 0 : 1,
+            friend: peer, lastMessage: text, timestamp: msg.timestamp, unreadDelta: isOpen ? 0 : 1,
           })
       )
     } else {
@@ -199,7 +238,7 @@ function ChatSession({ children }) {
       scheduleConversationsReload()
     }
     if (isOpen) markRead(peer)
-  }, [username, markRead, scheduleConversationsReload])
+  }, [username, markRead, scheduleConversationsReload, decodeBody])
 
   const handleMessage = useCallback((msg) => {
     switch (msg.type) {
@@ -261,9 +300,9 @@ function ChatSession({ children }) {
     const open = activePeerRef.current
     if (open) loadHistory(open).then((list) => list && activePeerRef.current === open && markRead(open))
     // send again anything the server never acknowledged (duplicates are ignored by id)
-    for (const [id, { peer, text }] of pendingRef.current) {
+    for (const [id, { peer, body }] of pendingRef.current) {
       patchMessage(peer, id, (m) => (m.status === 'failed' ? { status: 'sending' } : {}))
-      transmit(id, peer, text)
+      transmit(id, peer, body)
     }
   }, [loadConversations, loadHistory, markRead, patchMessage, transmit])
 
@@ -274,9 +313,11 @@ function ChatSession({ children }) {
     if (!token) return
     let cancelled = false
     fetchConversations()
-        .then((list) => {
+        .then(async (list) => {
           if (cancelled) return
-          setConversations(list.map(toUiConversation))
+          const decoded = await Promise.all(list.map(async (c) => ({ ...c, lastMessage: await decodeBody(c.lastMessage, c.friend) })))
+          if (cancelled) return
+          setConversations(decoded.map(toUiConversation))
           setConversationsStatus('ready')
         })
         .catch(() => {
@@ -285,7 +326,22 @@ function ChatSession({ children }) {
     return () => {
       cancelled = true
     }
-  }, [token])
+  }, [token, decodeBody])
+
+  // Re-decode current rows when the locally stored secret changes (including wrong secret).
+  useEffect(() => {
+    for (const peer of Object.keys(messagesByPeerRef.current)) {
+      Promise.all((messagesByPeerRef.current[peer] ?? []).map(async (m) => m.cipherBody ? [m.id, await decodeBody(m.cipherBody, peer)] : null))
+        .then((items) => setMessagesByPeer((prev) => ({ ...prev, [peer]: (prev[peer] ?? []).map((m) => {
+          const item = items.find((entry) => entry?.[0] === m.id)
+          return item ? { ...m, text: item[1] } : m
+        }) })))
+    }
+    fetchConversations().then(async (list) => {
+      const decoded = await Promise.all(list.map(async (c) => ({ ...c, lastMessage: await decodeBody(c.lastMessage, c.friend) })))
+      setConversations(decoded.map(toUiConversation))
+    }).catch(() => {})
+  }, [chatSecrets, decodeBody])
 
   // Connection state for the banner. Without a connection we cannot know who is online.
   const handleState = useCallback((state) => {
@@ -339,6 +395,7 @@ function ChatSession({ children }) {
     conversations, conversationsStatus, reloadConversations,
     messagesByPeer, historyStatus, openChat, closeChat, reloadHistory, sendMessage,
     unreadMarkers, presenceOf,
+    chatSecrets, setChatSecret,
   }
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>
 }

@@ -93,6 +93,10 @@ public class RawChatWebSocketHandler extends TextWebSocketHandler {
             return;
         }
 
+        if (msg.getType() == MessageType.CHAT) {
+            System.out.println("Received CHAT body from " + msg.getFrom() + " to " + msg.getTo() + ": " + msg.getBody());
+        }
+
         // Handle the message according to its type.
         switch (msg.getType()) {
             case JOIN -> handleJoin(session, msg);

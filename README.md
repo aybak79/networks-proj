@@ -14,6 +14,7 @@ This repository contains the Link chat application: a Spring Boot backend (serve
 - Automatic reconnect and catch-up of missed messages (no loss, no duplication)
 - Server metrics page (connections, messages, bytes, latency, catch-up time)
 - Heartbeat: a phone that loses its connection (for example airplane mode) is detected and removed within about 10 seconds
+- Optional symmetric end-to-end encryption per chat using AES-256-GCM
 
 ## Backend quick start
 
@@ -90,6 +91,14 @@ Run these commands from the `client` directory:
 3. **Send messages.** Status ticks show sent, delivered and read, and the chat list shows unread badges.
 4. **Choose the protocol** in **Settings** (RAW or STOMP). Messages are delivered between users even if they use different protocols.
 5. **Metrics:** open the Metrics page for live server statistics (active and total connections, messages, data, uptime, average delivery latency, bytes per message for RAW and STOMP, last catch-up time). The same data is available at `GET /api/metrics`. The counters are kept in the server's memory, so restarting the backend resets them.
+
+## Symmetric end-to-end encryption
+
+Open a chat on each phone, enter the same **Shared secret**, and save it. Agree on the secret in person; it is stored only in that account's browser local storage and is never sent to the server. The two usernames (sorted so both devices use the same order) are the PBKDF2 salt. The client derives a 256-bit key with PBKDF2-HMAC-SHA-256 (210,000 iterations), then encrypts each message with AES-256-GCM from `@noble/ciphers`; `@noble/hashes` supplies PBKDF2. Each message has a fresh 12-byte nonce and the GCM authentication tag. The wire/storage body is `E2E1:` followed by Base64 of nonce + ciphertext + tag.
+
+The server saves, forwards, and logs that opaque body. The receiving client decrypts live messages, RAW SYNC, REST history, and conversation previews before showing them. With no secret or a wrong secret, encrypted content appears as **🔒 Encrypted message**. Sending is disabled until a secret has been saved. Encrypted bodies still use the server's 2,000-character limit; the composer caps input at 1,400 characters and reports if UTF-8 expansion still makes the encrypted body too long.
+
+Limitations: both people must agree on and enter the same secret out of band. If a person loses it, that device cannot read the encrypted history. The server still sees who talks to whom, message timing, and message sizes. This is shared-secret encryption rather than a public-key key exchange, and it does not hide account or traffic metadata.
 
 ## Heartbeat (dead connection detection)
 
