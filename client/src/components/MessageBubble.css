@@ -5,7 +5,7 @@
 .msg--them { align-self: flex-start; }
 .msg__bubble {
   display: flex; align-items: center; min-height: 40px; padding: 12px 16px;
-  font-size: 12px; overflow-wrap: anywhere;
+  font-size: 12px; overflow-wrap: anywhere; white-space: pre-wrap;
 }
 .msg--me .msg__bubble { align-self: flex-end; background: var(--primary); color: var(--on-primary); border-radius: 16px 16px 4px 16px; }
 .msg--them .msg__bubble { align-self: flex-start; background: var(--bubble-received); color: var(--text); border-radius: 16px 16px 16px 4px; }
