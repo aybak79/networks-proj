@@ -29,7 +29,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/api/auth/**", "/ws-stomp/**", "/ws-raw/**",
                                 "/", "/index.html", "/assets/**",
-                                "/api/metrics", "/actuator/**").permitAll()
+                                "/api/metrics", "/actuator/**","/error").permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(e -> e.authenticationEntryPoint(
                         new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))   // 401 instead of 403

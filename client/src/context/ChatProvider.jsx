@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { fetchConversations, fetchHistory, fetchPresence, markConversationRead } from '../services/chatApi'
+import { fetchConversations, fetchHistory, fetchPresence, fetchSync, markConversationRead } from '../services/chatApi'
 import { createChatClient } from '../services/realtime/chatClient'
 import { getLastTimestamp, getStoredProtocol, setLastTimestamp, storeProtocol } from '../services/session'
 import { newId } from '../utils/id'
@@ -291,8 +291,15 @@ function ChatSession({ children }) {
   }, [receiveMessage, advance, markAllSeen, patchMessage])
 
   // Runs every time the connection becomes ready (first time and after each reconnect).
-  const handleOnline = useCallback(() => {
-    // STOMP has no SYNC, so always catch up over REST
+   const handleOnline = useCallback(() => {
+    // STOMP has no JOIN/SYNC, so it catches up over REST (RAW already does it in its JOIN).
+    // The server times this for the metrics page.
+    if (protocol === 'stomp') {
+      const since = Math.max(0, getLastTimestamp(username) - 1)
+      fetchSync(since)
+        .then((missed) => missed.forEach((m) => receiveMessage({ ...m, type: 'SYNC' })))
+        .catch(() => {})
+    }
     loadConversations()
     // who is online right now (the server only pushes changes after this)
     fetchPresence().then((list) => setOnline(new Set(list))).catch(() => {})
@@ -304,7 +311,7 @@ function ChatSession({ children }) {
       patchMessage(peer, id, (m) => (m.status === 'failed' ? { status: 'sending' } : {}))
       transmit(id, peer, body)
     }
-  }, [loadConversations, loadHistory, markRead, patchMessage, transmit])
+  }, [protocol, username, receiveMessage, loadConversations, loadHistory, markRead, patchMessage, transmit])
 
   // ----- lifecycle -----
 

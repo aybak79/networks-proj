@@ -21,3 +21,6 @@ export const fetchPresence = () => apiFetch('/api/presence')
 
 // Public endpoint, no login needed. For the metrics page.
 export const fetchMetrics = () => apiFetch('/api/metrics', { auth: false })
+
+// Messages sent to me since `since` (STOMP's version of RAW's JOIN/SYNC)
+export const fetchSync = (since = 0) => apiFetch(`/api/sync?since=${since}`)
