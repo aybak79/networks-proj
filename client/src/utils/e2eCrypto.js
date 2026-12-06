@@ -9,16 +9,29 @@ const TAG_LENGTH = 16
 const ITERATIONS = 210_000
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
+// Cache the in-flight derivation as well as the result. This deduplicates PBKDF2
+// when several history messages for the same chat decrypt at the same time.
+const keyCache = new Map()
 
 function pairSalt(username, peer) {
   return encoder.encode(`link-chat-v1:${[username, peer].sort().join(':')}`)
 }
 
-async function deriveKey(secret, username, peer) {
-  return pbkdf2Async(sha256, encoder.encode(secret), pairSalt(username, peer), {
+function deriveKey(secret, username, peer) {
+  const names = [username, peer].sort()
+  const id = JSON.stringify([secret, ...names])
+  const cached = keyCache.get(id)
+  if (cached) return cached
+
+  const derivation = pbkdf2Async(sha256, encoder.encode(secret), pairSalt(username, peer), {
     c: ITERATIONS,
     dkLen: 32,
   })
+  keyCache.set(id, derivation)
+  derivation.catch(() => {
+    if (keyCache.get(id) === derivation) keyCache.delete(id)
+  })
+  return derivation
 }
 
 export function isEncryptedBody(body) {
